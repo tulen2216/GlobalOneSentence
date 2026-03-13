@@ -1,0 +1,22 @@
+{
+  "name": "global-one-sentence",
+  "version": "1.0.0",
+  "description": "全屏共享一句话：极简实时文本共创空间",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test"
+  },
+  "keywords": [
+    "socket.io",
+    "realtime",
+    "express"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1",
+    "sqlite3": "^6.0.1"
+  }
+}

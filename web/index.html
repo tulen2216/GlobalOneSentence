@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Global One-Sentence</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="container">
+      <div
+        id="wall"
+        class="wall"
+        contenteditable="true"
+        spellcheck="false"
+        aria-label="全局共享文本"
+      ></div>
+      <div class="status">
+        <span id="statusText">准备就绪</span>
+        <span> | </span>
+        <span id="onlineCount">在线人数：0</span>
+        <span> | </span>
+        <span id="typingHint">无人输入</span>
+        <span> | </span>
+        <span id="updatedAtText">最近更新：--</span>
+      </div>
+    </main>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>
