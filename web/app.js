@@ -59,11 +59,15 @@ function isNearBottom() {
 
 function scrollToBottom(force = false) {
   if (force || isNearBottom()) {
+    const prevBehavior = stack.style.scrollBehavior;
+    stack.style.scrollBehavior = "auto";
     stack.scrollTop = stack.scrollHeight;
+    stack.style.scrollBehavior = prevBehavior;
   }
 }
 
 function renderStack() {
+  const prevScrollTop = stack.scrollTop;
   const stickBottom = isNearBottom();
   stack.innerHTML = "";
   const recent = [...messageHistory]
@@ -101,7 +105,12 @@ function renderStack() {
     stack.appendChild(line);
   });
 
-  scrollToBottom(stickBottom);
+  if (stickBottom) {
+    scrollToBottom(true);
+  } else {
+    // 非底部阅读状态时，重绘后保持当前位置，避免移动端跳动
+    stack.scrollTop = prevScrollTop;
+  }
 }
 
 function emitTyping() {
