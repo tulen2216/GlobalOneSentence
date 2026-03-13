@@ -5,7 +5,7 @@ const express = require("express");
 const { Server } = require("socket.io");
 
 const config = require("./config");
-const { initStore, getState, updateText, closeStore } = require("./store");
+const { initStore, getState, updateText, getHistory, closeStore } = require("./store");
 const { createKeywordStore, replaceSensitiveWords } = require("./filter");
 const { createRateLimiter } = require("./rate-limiter");
 
@@ -56,7 +56,8 @@ io.on("connection", (socket) => {
   socket.emit("init_text", {
     text: current.text,
     updatedAt: current.updatedAt,
-    onlineCount: io.engine.clientsCount
+    onlineCount: io.engine.clientsCount,
+    history: getHistory(config.visibleHistoryCount)
   });
 
   io.emit("online_count", io.engine.clientsCount);
@@ -69,7 +70,6 @@ io.on("connection", (socket) => {
     try {
       const rawText = typeof payload?.text === "string" ? payload.text : "";
       const plainText = sanitizeIncomingText(rawText);
-      const baseUpdatedAt = Number(payload?.baseUpdatedAt) || 0;
 
       if (!plainText) {
         callback?.(errorResponse("EMPTY_TEXT", "内容不能为空"));
@@ -78,17 +78,6 @@ io.on("connection", (socket) => {
 
       if (plainText.length > config.maxTextLength) {
         callback?.(errorResponse("TEXT_TOO_LONG", `字数不能超过 ${config.maxTextLength}`));
-        return;
-      }
-
-      const currentState = getState();
-      if (baseUpdatedAt && baseUpdatedAt < currentState.updatedAt) {
-        callback?.(
-          errorResponse("VERSION_CONFLICT", "内容已被其他用户更新，请基于最新内容重试", {
-            latestText: currentState.text,
-            latestUpdatedAt: currentState.updatedAt
-          })
-        );
         return;
       }
 
@@ -105,14 +94,16 @@ io.on("connection", (socket) => {
 
       const cleanText = replaceSensitiveWords(plainText, keywordStore.getKeywords());
       const updated = await updateText(cleanText);
+      const history = getHistory(config.visibleHistoryCount);
 
       io.emit("update_ui", {
         text: updated.text,
         updatedAt: updated.updatedAt,
-        editorId: socket.id
+        editorId: socket.id,
+        history
       });
 
-      callback?.({ ok: true, text: updated.text, updatedAt: updated.updatedAt });
+      callback?.({ ok: true, text: updated.text, updatedAt: updated.updatedAt, history });
     } catch (error) {
       callback?.(errorResponse("INTERNAL_ERROR", "服务繁忙，请稍后重试"));
     }
@@ -124,7 +115,7 @@ io.on("connection", (socket) => {
 });
 
 async function bootstrap() {
-  await initStore(config.dbPath);
+  await initStore(config.dbPath, config.historyStoreLimit);
 
   cleanupTimer = setInterval(() => {
     rateLimiter.sweep();

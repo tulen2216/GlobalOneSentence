@@ -8,13 +8,20 @@
   </head>
   <body>
     <main class="container">
-      <div
-        id="wall"
-        class="wall"
-        contenteditable="true"
-        spellcheck="false"
-        aria-label="全局共享文本"
-      ></div>
+      <section id="stack" class="stack" aria-live="polite"></section>
+
+      <section class="composer">
+        <input
+          id="composerInput"
+          class="composer-input"
+          type="text"
+          maxlength="100"
+          placeholder="输入一句话，按 Enter 发送"
+          aria-label="消息输入框"
+        />
+        <button id="sendBtn" class="send-btn" type="button">发送</button>
+      </section>
+
       <div class="status">
         <span id="statusText">准备就绪</span>
         <span> | </span>

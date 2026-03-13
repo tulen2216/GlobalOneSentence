@@ -1,20 +1,19 @@
 const socket = io();
-const wall = document.getElementById("wall");
+const stack = document.getElementById("stack");
+const composerInput = document.getElementById("composerInput");
+const sendBtn = document.getElementById("sendBtn");
 const statusText = document.getElementById("statusText");
 const onlineCount = document.getElementById("onlineCount");
 const typingHint = document.getElementById("typingHint");
 const updatedAtText = document.getElementById("updatedAtText");
 
 const MAX_TEXT_LENGTH = 100;
-const DEBOUNCE_MS = 300;
+const VISIBLE_HISTORY_COUNT = 50;
 
-let isComposing = false;
-let isUpdating = false;
-let latestServerText = "";
-let latestServerUpdatedAt = 0;
-let queuedContent = "";
+let isSending = false;
 let typingTimer = null;
-let typingEmitTimer = null;
+let typingEmitAt = 0;
+let messageHistory = [];
 
 function sanitizeInput(text) {
   return text.replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim();
@@ -23,42 +22,6 @@ function sanitizeInput(text) {
 function setStatus(message, isError = false) {
   statusText.textContent = message;
   statusText.style.color = isError ? "#ff7a7a" : "";
-}
-
-function calcFontSize(text) {
-  const length = Math.max((text || "").trim().length, 1);
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  const maxSize = 180;
-  const minSize = 28;
-  const estimatedArea = width * height * 0.26;
-  const byArea = Math.floor(Math.sqrt(estimatedArea / length) * 1.75);
-  const byWidth = Math.floor((width / Math.min(Math.max(length, 1), 28)) * 1.1);
-  const computed = Math.min(byArea, byWidth * 1.6);
-  return Math.max(minSize, Math.min(maxSize, computed));
-}
-
-function renderText(text, remote = false) {
-  wall.style.fontSize = `${calcFontSize(text)}px`;
-  wall.textContent = text;
-  if (remote) {
-    wall.classList.remove("remote-updated");
-    void wall.offsetWidth;
-    wall.classList.add("remote-updated");
-  }
-}
-
-function resizeByCurrentContent() {
-  const currentText = wall.innerText || "在这里输入一句话...";
-  wall.style.fontSize = `${calcFontSize(currentText)}px`;
-}
-
-function debounce(fn, delay) {
-  let timer = null;
-  return (...args) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), delay);
-  };
 }
 
 function formatUpdatedAt(timestamp) {
@@ -79,85 +42,135 @@ function showTypingHint(message, active = false) {
   typingHint.classList.toggle("typing", active);
 }
 
-function emitTyping() {
-  const now = Date.now();
-  if (typingEmitTimer && now - typingEmitTimer < 800) {
+function calcBottomFontSize(text) {
+  const length = Math.max((text || "").length, 1);
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const minSize = 30;
+  const maxSize = 108;
+  const byArea = Math.floor(Math.sqrt((width * height * 0.18) / length) * 1.6);
+  return Math.max(minSize, Math.min(maxSize, byArea));
+}
+
+function isNearBottom() {
+  const threshold = 24;
+  return stack.scrollHeight - stack.scrollTop - stack.clientHeight < threshold;
+}
+
+function scrollToBottom(force = false) {
+  if (force || isNearBottom()) {
+    stack.scrollTop = stack.scrollHeight;
+  }
+}
+
+function renderStack() {
+  const stickBottom = isNearBottom();
+  stack.innerHTML = "";
+  const recent = [...messageHistory]
+    .sort((a, b) => (a.createdAt - b.createdAt) || (a.id - b.id))
+    .slice(-VISIBLE_HISTORY_COUNT);
+  if (recent.length === 0) {
+    const placeholder = document.createElement("div");
+    placeholder.className = "stack-item is-newest";
+    placeholder.textContent = "还没有消息，发第一句吧";
+    placeholder.style.fontSize = "32px";
+    placeholder.style.opacity = "0.72";
+    stack.appendChild(placeholder);
+    scrollToBottom(true);
     return;
   }
-  typingEmitTimer = now;
+
+  const newestIndex = recent.length - 1;
+  const bottomSize = calcBottomFontSize(recent[newestIndex].text || "");
+
+  recent.forEach((item, index) => {
+    const distance = newestIndex - index;
+    const line = document.createElement("div");
+    line.className = "stack-item";
+    if (distance === 0) {
+      line.classList.add("is-newest");
+    }
+
+    const sizeScale = Math.max(0.5, 1 - distance * 0.1);
+    const opacity = Math.max(0.2, 1 - distance * 0.16);
+    const fontSize = Math.floor(bottomSize * sizeScale);
+    line.style.fontSize = `${fontSize}px`;
+    line.style.opacity = String(opacity);
+    line.style.transform = "translateX(-50%)";
+    line.textContent = item.text;
+    stack.appendChild(line);
+  });
+
+  scrollToBottom(stickBottom);
+}
+
+function emitTyping() {
+  const now = Date.now();
+  if (now - typingEmitAt < 800) return;
+  typingEmitAt = now;
   socket.emit("typing");
 }
 
-const sendUpdate = debounce((content) => {
-  if (isUpdating) {
-    queuedContent = content;
-    return;
-  }
+function enqueueHistory(history) {
+  if (!Array.isArray(history)) return;
+  messageHistory = history
+    .filter((item) => item && typeof item.text === "string" && item.text.trim())
+    .map((item) => ({
+      id: item.id || Date.now(),
+      text: item.text,
+      createdAt: Number(item.createdAt) || Date.now()
+    }));
+  renderStack();
+}
 
+function appendOneMessage(text, createdAt = Date.now()) {
+  if (!text) return;
+  messageHistory.push({ id: createdAt, text, createdAt });
+  if (messageHistory.length > 30) {
+    messageHistory = messageHistory.slice(-30);
+  }
+  renderStack();
+}
+
+function handleSend() {
+  const content = sanitizeInput(composerInput.value);
   if (!content) {
-    queuedContent = "";
-    // 用户清空后可能正在准备输入新内容，不要强制回填旧文本
     setStatus("请输入内容");
-    resizeByCurrentContent();
     return;
   }
 
   if (content.length > MAX_TEXT_LENGTH) {
     setStatus(`字数不能超过 ${MAX_TEXT_LENGTH}`, true);
-    resizeByCurrentContent();
     return;
   }
 
-  isUpdating = true;
-  setStatus("正在同步...");
-  const clientBaseUpdatedAt = latestServerUpdatedAt;
-  socket.emit("sync_text", { text: content, baseUpdatedAt: clientBaseUpdatedAt }, (result) => {
-    isUpdating = false;
-    if (!result) {
-      setStatus("同步失败", true);
-      resizeByCurrentContent();
-      return;
-    }
+  if (isSending) return;
+  isSending = true;
+  sendBtn.disabled = true;
+  setStatus("发送中...");
 
-    if (!result.ok) {
-      if (!result.error) {
-        setStatus("同步失败", true);
-        return;
-      }
-      const errorCode = result.error.code;
-      if (errorCode === "VERSION_CONFLICT") {
-        latestServerText = result.error.latestText || latestServerText;
-        latestServerUpdatedAt = result.error.latestUpdatedAt || latestServerUpdatedAt;
-        renderText(latestServerText, true);
-        setStatus("检测到冲突，已同步最新内容，请重新输入", true);
-        return;
-      }
-
-      const retryAfterMs = result.error.retryAfterMs;
+  socket.emit("sync_text", { text: content }, (result) => {
+    isSending = false;
+    sendBtn.disabled = false;
+    if (!result?.ok) {
+      const msg = result?.error?.message || "发送失败";
+      const retryAfterMs = result?.error?.retryAfterMs;
       const suffix = retryAfterMs ? `（约 ${(retryAfterMs / 1000).toFixed(1)} 秒后重试）` : "";
-      setStatus(`${result.error.message}${suffix}`, true);
-      if (queuedContent && queuedContent !== content) {
-        const nextContent = queuedContent;
-        queuedContent = "";
-        sendUpdate(nextContent);
-      }
+      setStatus(`${msg}${suffix}`, true);
       return;
     }
 
-    latestServerText = result.text;
-    latestServerUpdatedAt = result.updatedAt || latestServerUpdatedAt;
-    // 成功提交时不重写文本，避免打字过程中光标跳动
-    resizeByCurrentContent();
-    updateUpdatedAtText(latestServerUpdatedAt);
-    setStatus("同步成功");
-
-    if (queuedContent && queuedContent !== content) {
-      const nextContent = queuedContent;
-      queuedContent = "";
-      sendUpdate(nextContent);
+    if (Array.isArray(result.history)) {
+      enqueueHistory(result.history);
+    } else {
+      appendOneMessage(result.text, result.updatedAt);
     }
+
+    updateUpdatedAtText(result.updatedAt);
+    composerInput.value = "";
+    setStatus("发送成功");
   });
-}, DEBOUNCE_MS);
+}
 
 socket.on("connect", () => {
   setStatus("已连接");
@@ -168,28 +181,20 @@ socket.on("disconnect", () => {
 });
 
 socket.on("init_text", (payload) => {
-  const text = payload?.text || "在这里输入一句话...";
-  latestServerText = text;
-  latestServerUpdatedAt = payload?.updatedAt || Date.now();
-  renderText(text);
   onlineCount.textContent = `在线人数：${payload?.onlineCount ?? 1}`;
-  updateUpdatedAtText(latestServerUpdatedAt);
+  updateUpdatedAtText(payload?.updatedAt || Date.now());
   showTypingHint("无人输入");
+  enqueueHistory(payload?.history || []);
   setStatus("准备就绪");
 });
 
 socket.on("update_ui", (payload) => {
-  const text = payload?.text || "";
-  if (!text) return;
-  latestServerText = text;
-  latestServerUpdatedAt = payload?.updatedAt || latestServerUpdatedAt;
-  updateUpdatedAtText(latestServerUpdatedAt);
-  const isEditing = document.activeElement === wall;
-
-  // 当前正在输入时不强制覆盖，避免光标跳动；冲突在提交时处理
-  if (!isEditing) {
-    renderText(text, true);
+  if (Array.isArray(payload?.history)) {
+    enqueueHistory(payload.history);
+  } else if (payload?.text) {
+    appendOneMessage(payload.text, payload.updatedAt);
   }
+  updateUpdatedAtText(payload?.updatedAt || Date.now());
 });
 
 socket.on("online_count", (count) => {
@@ -206,26 +211,21 @@ socket.on("typing", () => {
   }, 1500);
 });
 
-wall.addEventListener("compositionstart", () => {
-  isComposing = true;
-});
-
-wall.addEventListener("compositionend", () => {
-  isComposing = false;
-  const content = sanitizeInput(wall.innerText);
-  resizeByCurrentContent();
-  sendUpdate(content);
-});
-
-wall.addEventListener("input", () => {
-  const content = sanitizeInput(wall.innerText);
-  resizeByCurrentContent();
+composerInput.addEventListener("input", () => {
   emitTyping();
-  if (!isComposing) {
-    sendUpdate(content);
+});
+
+composerInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    handleSend();
   }
 });
 
+sendBtn.addEventListener("click", () => {
+  handleSend();
+});
+
 window.addEventListener("resize", () => {
-  resizeByCurrentContent();
+  renderStack();
 });

@@ -11,6 +11,8 @@ const state = {
 };
 
 let db = null;
+let history = [];
+let maxHistoryStoreLimit = 50;
 
 function run(sql, params = []) {
   return new Promise((resolve, reject) => {
@@ -36,7 +38,20 @@ function get(sql, params = []) {
   });
 }
 
-async function initStore(dbPath) {
+function all(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.all(sql, params, (error, rows) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(rows || []);
+    });
+  });
+}
+
+async function initStore(dbPath, historyStoreLimit = 50) {
+  maxHistoryStoreLimit = Math.max(10, historyStoreLimit);
   const dir = path.dirname(dbPath);
   fs.mkdirSync(dir, { recursive: true });
 
@@ -47,6 +62,14 @@ async function initStore(dbPath) {
       key TEXT PRIMARY KEY,
       text TEXT NOT NULL,
       updated_at INTEGER NOT NULL
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS message_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      text TEXT NOT NULL,
+      created_at INTEGER NOT NULL
     )
   `);
 
@@ -62,6 +85,14 @@ async function initStore(dbPath) {
     state.text,
     state.updatedAt
   ]);
+
+  const rows = await all(
+    "SELECT id, text, created_at FROM message_history ORDER BY id DESC LIMIT ?",
+    [maxHistoryStoreLimit]
+  );
+  history = rows
+    .reverse()
+    .map((row) => ({ id: row.id, text: row.text, createdAt: Number(row.created_at) || Date.now() }));
   return state;
 }
 
@@ -79,7 +110,36 @@ async function updateText(newText) {
     state.updatedAt
   ]);
 
+  await run("INSERT INTO message_history (text, created_at) VALUES (?, ?)", [state.text, state.updatedAt]);
+  const row = await get("SELECT id, text, created_at FROM message_history WHERE rowid = last_insert_rowid()");
+  const inserted = {
+    id: row?.id || Date.now(),
+    text: row?.text || state.text,
+    createdAt: Number(row?.created_at) || state.updatedAt
+  };
+  history.push(inserted);
+
+  // 仅保留最新 N 条历史，避免数据库无限增长
+  await run(
+    `
+      DELETE FROM message_history
+      WHERE id NOT IN (
+        SELECT id FROM message_history ORDER BY id DESC LIMIT ?
+      )
+    `,
+    [maxHistoryStoreLimit]
+  );
+
+  if (history.length > maxHistoryStoreLimit) {
+    history = history.slice(-maxHistoryStoreLimit);
+  }
+
   return state;
+}
+
+function getHistory(limit = 6) {
+  if (limit <= 0) return [];
+  return history.slice(-limit);
 }
 
 function closeStore() {
@@ -100,5 +160,6 @@ module.exports = {
   initStore,
   getState,
   updateText,
+  getHistory,
   closeStore
 };

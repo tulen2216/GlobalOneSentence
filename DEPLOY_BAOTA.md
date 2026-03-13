@@ -58,6 +58,8 @@ cp .env.example .env
 - `PORT=3000`
 - `DB_PATH=./data/global_one_sentence.db`
 - `MAX_TEXT_LENGTH=100`
+- `VISIBLE_HISTORY_COUNT=50`
+- `HISTORY_STORE_LIMIT=50`
 - `MIN_UPDATE_INTERVAL_MS=250`
 
 > `DB_PATH` 推荐使用项目内 `data` 目录，便于备份。
